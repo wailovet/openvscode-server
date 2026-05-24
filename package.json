@@ -77,7 +77,7 @@
     "server:init": "npm run compile && npm run download-builtin-extensions",
     "server:smoketest": "npm run smoketest -- --web --verbose --headless --electronArgs=\"--disable-dev-shm-usage --use-gl=swiftshader\"",
     "desktop:compile": "node electron-app/scripts/code-build.js",
-    "desktop:package": "node electron-app/scripts/code-build.js --package",
+    "desktop:package": "node electron-app/scripts/code-build.js",
     "desktop:server": "node electron-app/electron-pkg/dist/electron.exe electron-app --server"
   },
   "dependencies": {

@@ -16,6 +16,7 @@ const dts = `declare module "electron" {
     getVersion(): string;
     name: string;
     exit(code?: number): never;
+    requestSingleInstanceLock(): boolean;
     listenerCount(event: string | symbol): number;
     commandLine: { appendSwitch(s: string, v?: string): void };
     disableHardwareAcceleration(): void;
@@ -29,6 +30,9 @@ const dts = `declare module "electron" {
     hide(): void;
     focus(): void;
     close(): void;
+    minimize(): void;
+    isMinimized(): boolean;
+    restore(): void;
     on(event: string, listener: (...args: any[]) => void): this;
     webContents: any;
     static getAllWindows(): BrowserWindow[];

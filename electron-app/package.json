@@ -26,18 +26,30 @@
       {
         "from": "../out",
         "to": "server/out",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "..",
+        "to": "server",
         "filter": [
-          "**/*"
+          "product.json",
+          "package.json",
+          "product.sub.json",
+          "package.sub.json",
+          "product.overrides.json"
         ]
+      },
+      {
+        "from": "../node_modules/@vscode/ripgrep",
+        "to": "server/node_modules/@vscode/ripgrep",
+        "filter": ["**/*"]
       }
     ],
     "win": {
       "target": [
-        "portable"
-      ]
-    },
-    "portable": {
-      "artifactName": "OpenVSCode-Server-Desktop-${version}-portable.${ext}"
+        "dir"
+      ],
+      "signAndEditExecutable": false
     },
     "asar": true,
     "asarUnpack": [],
@@ -49,5 +61,8 @@
     "electron-builder": "^26.8.1",
     "pngjs": "^7.0.0",
     "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "electron-job-addon": "^1.0.14"
   }
 }

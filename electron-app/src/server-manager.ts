@@ -1,28 +1,79 @@
-import { spawn, ChildProcess } from 'child_process';
-import { Tray, Menu, nativeImage, app } from 'electron';
+import { spawn, execSync, ChildProcess } from 'child_process';
+import { Tray, Menu, nativeImage, app, BrowserWindow } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { EventEmitter } from 'events';
+import { loadConfig, AppConfig } from './config';
+import * as os from 'os';
+import { appEvents } from './events';
 
-const PORT_FILE = '.server-port';
-const DEFAULT_PORT = 9888;
+const DEFAULT_PORT = 55280;
+const MAX_RESTARTS = 3;
+
+// ── Logger ──────────────────────────────────────────────
+function getLogPath(): string {
+  const dir = path.join(os.homedir(), '.openvscode');
+  return path.join(dir, 'server.log');
+}
+
+function ensureLogDir(): void {
+  const dir = path.join(os.homedir(), '.openvscode');
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+}
+
+function log(prefix: string, msg: string) {
+  const line = `[${new Date().toISOString()}] [${prefix}] ${msg}`;
+  console.log(line);
+  try {
+    const logPath = getLogPath();
+    ensureLogDir();
+    fs.appendFileSync(logPath, line + '\n', 'utf-8');
+  } catch {}
+}
+
+// ── Windows Job Object ──────────────────────────────────
+let windowsJob: any = null;
+function ensureJob(): void {
+  if (windowsJob || process.platform !== 'win32') return;
+  try {
+    const { Job } = require('electron-job-addon');
+    const job = new Job();
+    job.create('OVSCodeServer_Job_' + Date.now());
+    job.setKillOnJobClose(true);
+    windowsJob = job;
+    log('job', 'Windows Job Object created');
+  } catch (err) {
+    log('job', 'Job Object not available: ' + (err as any).message);
+  }
+}
 
 function getAppDir(): string {
-  if (app.isPackaged) {
-    return path.dirname(process.execPath);
-  }
+  if (app.isPackaged) return path.dirname(process.execPath);
   return path.resolve(__dirname, '..');
 }
 
 function getServerDir(): string {
-  if (app.isPackaged) {
-    return path.join(process.resourcesPath, 'server');
-  }
+  if (app.isPackaged) return path.join(process.resourcesPath, 'server');
   return path.resolve(getAppDir(), '..');
 }
 
-function getPortFilePath(): string {
-  return path.join(getAppDir(), PORT_FILE);
+function findBun(config: AppConfig): string | null {
+  if (config.bunPath && fs.existsSync(config.bunPath)) return config.bunPath;
+  const candidates = [
+    path.join(getAppDir(), 'bun.exe'),
+    path.join(path.dirname(process.execPath), 'bun.exe'),
+    path.join(getServerDir(), 'bun.exe'),
+    'D:\\bun.exe',  // 用户指定的位置
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  // Fallback: try PATH
+  try {
+    const found = execSync('where bun.exe 2>nul', { encoding: 'utf-8' as BufferEncoding, shell: true as any }).trim().split('\n')[0];
+    if (found && fs.existsSync(found.trim())) return found.trim();
+  } catch { }
+  return null;
 }
 
 export class ServerManager extends EventEmitter {
@@ -30,44 +81,48 @@ export class ServerManager extends EventEmitter {
   private serverProcess: ChildProcess | null = null;
   private tray: Tray | null = null;
   private serverPort: number | null = null;
-  private mode: 'server' | 'client';
+  private restartCount = 0;
+  private stopping = false;
 
-  constructor(mode: 'server' | 'client') {
+  constructor() {
     super();
     this.serverDir = getServerDir();
-    this.mode = mode;
   }
 
   async start(): Promise<void> {
-    if (this.mode === 'server') {
-      await this.startServer();
-    }
-  }
+    if (this.serverProcess || this.stopping) return;
 
-  private async startServer(): Promise<void> {
-    if (this.serverProcess) return;
+    const config = loadConfig();
+    const port = config.port || DEFAULT_PORT;
 
     const serverEntry = path.join(this.serverDir, 'out', 'server-main.js');
     if (!fs.existsSync(serverEntry)) {
       throw new Error(
         `Server entry not found: ${serverEntry}\n` +
-        (app.isPackaged
-          ? 'The server resources are missing from the package. Rebuild with build-desktop.js.'
-          : 'Run "npm run compile" in the project root first.')
+        (app.isPackaged ? 'Server resources missing from the package.' : 'Run "npm run gulp compile-client" first.')
       );
     }
 
+    const bunPath = findBun(config);
+    if (!bunPath) {
+      const msg = 'bun.exe not found. Set the path in 设置 → Bun 路径.';
+      log('server', msg);
+      throw new Error(msg);
+    }
+
+    log('server', `Starting on port ${port} using ${bunPath}`);
+
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      VSCODE_DEV: app.isPackaged ? undefined : '1',
-      VSCODE_SERVER_PORT: String(DEFAULT_PORT),
+      VSCODE_DEV: '1',
+      VSCODE_SERVER_PORT: String(port),
+      BUN_TELEMETRY_OPTOUT: '1',
     };
-    if (env.VSCODE_DEV === undefined) delete env.VSCODE_DEV;
 
     return new Promise((resolve, reject) => {
-      const nodeCmd = process.platform === 'win32' ? 'node.exe' : 'node';
-      const serverArgs = ['--experimental-require-module', serverEntry, '--without-connection-token'];
-      const proc = spawn(nodeCmd, serverArgs, {
+      ensureJob();
+      const serverArgs = [serverEntry, '--without-connection-token'];
+      const proc = spawn(bunPath, serverArgs, {
         env,
         cwd: this.serverDir,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -78,13 +133,13 @@ export class ServerManager extends EventEmitter {
 
       proc.stdout?.on('data', (data: Buffer) => {
         const output = data.toString().trim();
-        if (output) console.log('[server]', output);
+        if (output) log('server', output);
 
         const match = output.match(/Extension host agent listening on (\d+)/);
         if (match && !started) {
           started = true;
+          this.restartCount = 0;
           this.serverPort = parseInt(match[1], 10);
-          this.writePortFile();
           this.updateTrayMenu();
           this.emit('started', this.serverPort);
           resolve();
@@ -93,7 +148,7 @@ export class ServerManager extends EventEmitter {
 
       proc.stderr?.on('data', (data: Buffer) => {
         const text = data.toString().trim();
-        if (text) console.error('[server:err]', text);
+        if (text) log('server:err', text);
       });
 
       proc.on('error', (err) => {
@@ -103,39 +158,68 @@ export class ServerManager extends EventEmitter {
 
       proc.on('exit', (code) => {
         this.serverProcess = null;
+        if (!this.stopping && !started) {
+          // Exited before emitting 'started' - treat as failure
+          reject(new Error(`Server exited with code ${code} before ready`));
+          return;
+        }
         this.serverPort = null;
         this.updateTrayMenu();
         this.emit('exit', code ?? -1);
+
+        if (!this.stopping && this.restartCount < MAX_RESTARTS) {
+          this.restartCount++;
+          log('server', `Auto-restart (${this.restartCount}/${MAX_RESTARTS})...`);
+          this.start().catch(err => console.error('[server] Restart failed:', err));
+        }
       });
 
       this.serverProcess = proc;
 
+      // Assign to Windows Job Object for guaranteed cleanup
+      if (windowsJob && proc.pid) {
+        try { windowsJob.addProcessById(proc.pid); } catch { }
+      }
+
       setTimeout(() => {
-        if (!started) reject(new Error('Server start timeout (30s)'));
+        if (!started) { proc.kill(); reject(new Error('Server start timeout (30s)')); }
       }, 30000);
     });
   }
 
   stop(): void {
+    this.stopping = true;
     if (this.serverProcess) {
-      this.serverProcess.kill('SIGTERM');
+      // Windows: use taskkill to kill the whole process tree
+      if (process.platform === 'win32') {
+        try { execSync(`taskkill /pid ${this.serverProcess.pid} /t /f 2>nul`, { shell: true as any }); } catch { }
+      } else {
+        this.serverProcess.kill('SIGTERM');
+      }
       this.serverProcess = null;
-      this.serverPort = null;
-      this.updateTrayMenu();
     }
+    this.serverPort = null;
+    this.updateTrayMenu();
   }
 
   restart(): void {
-    this.stop();
+    this.stopping = false;
+    this.restartCount = 0;
+    if (this.serverProcess) {
+      if (process.platform === 'win32') {
+        try { execSync(`taskkill /pid ${this.serverProcess.pid} /t /f 2>nul`, { shell: true as any }); } catch { }
+      } else {
+        this.serverProcess.kill('SIGTERM');
+      }
+      this.serverProcess = null;
+    }
+    this.serverPort = null;
     setTimeout(() => {
       this.start().catch(err => console.error('[server] Restart failed:', err));
     }, 1000);
   }
 
   getServerUrl(): string | null {
-    if (this.mode === 'client') {
-      return this.readPortFromFile();
-    }
     return this.serverPort ? `http://localhost:${this.serverPort}` : null;
   }
 
@@ -146,119 +230,57 @@ export class ServerManager extends EventEmitter {
   }
 
   createTray(): void {
-    let trayIcon: any;
     const iconPath = path.join(getAppDir(), 'resources', 'icon.png');
-    if (fs.existsSync(iconPath)) {
-      trayIcon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
-    } else {
-      trayIcon = nativeImage.createEmpty();
-    }
+    const trayIcon = fs.existsSync(iconPath)
+      ? nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
+      : nativeImage.createEmpty();
     this.tray = new Tray(trayIcon);
     this.tray.setToolTip('OpenVSCode Server');
-
-    if (process.platform === 'darwin') {
-      this.tray.setIgnoreDoubleClickEvents(true);
-    }
+    if (process.platform === 'darwin') this.tray.setIgnoreDoubleClickEvents(true);
 
     this.tray.on('double-click', () => {
-      this.openClientWindow();
+      const wins = require('electron').BrowserWindow.getAllWindows();
+      if (wins.length > 0) { wins[0].show(); wins[0].focus(); }
     });
 
     this.updateTrayMenu();
   }
 
-  private openClientWindow(): void {
-    const url = this.getServerUrl();
-    if (!url) return;
-    const electronExe = process.execPath;
-    const appDir = getAppDir();
-    const child = spawn(electronExe, [appDir], {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
-      detached: true,
-      stdio: 'ignore',
-      shell: false,
-    });
-    child.unref();
-  }
-
   private updateTrayMenu(): void {
     if (!this.tray) return;
-
     const status = this.getStatus();
-    const statusLabels: Record<string, string> = {
-      stopped: '● Stopped',
-      starting: '◌ Starting...',
-      running: '● Running',
+    const labels: Record<string, string> = {
+      stopped: '● 已停止', starting: '◌ 启动中...', running: '● 运行中',
     };
 
-    const menu = Menu.buildFromTemplate([
-      {
-        label: `Server: ${statusLabels[status]}`,
-        enabled: false,
-      },
+    this.tray.setContextMenu(Menu.buildFromTemplate([
+      { label: `服务端: ${labels[status]}`, enabled: false },
       { type: 'separator' },
       {
-        label: '打开客户端',
-        enabled: status === 'running',
-        click: () => this.openClientWindow(),
+        label: '显示窗口',
+        click: () => { const wins = require('electron').BrowserWindow.getAllWindows(); if (wins.length > 0) { wins[0].show(); wins[0].focus(); } },
       },
       {
-        label: '在浏览器中打开',
-        enabled: status === 'running',
+        label: '在浏览器中打开', enabled: status === 'running',
         click: () => {
           const url = this.getServerUrl();
-          if (url) {
-            const { execSync } = require('child_process');
-            const cmd = process.platform === 'win32' ? 'start' : process.platform === 'darwin' ? 'open' : 'xdg-open';
-            try { execSync(`${cmd} ${url}`); } catch { /* ignore */ }
-          }
+          if (!url) return;
+          const cmd = process.platform === 'win32' ? 'start' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+          try { execSync(`${cmd} ${url}`, { shell: true as any }); } catch { }
         },
       },
       { type: 'separator' },
       {
         label: status === 'running' ? '重启服务' : '启动服务',
         enabled: status !== 'starting',
-        click: () => {
-          if (status === 'running') this.restart();
-          else this.start().catch(err => console.error('[server] Start failed:', err));
-        },
+        click: () => { if (status === 'running') this.restart(); else this.start().catch((err: any) => console.error('[server]', err.message)); },
       },
-      {
-        label: '停止服务',
-        enabled: status === 'running',
-        click: () => this.stop(),
-      },
+      { label: '停止服务', enabled: status === 'running', click: () => this.stop() },
       { type: 'separator' },
-      {
-        label: '退出',
-        click: () => app.quit(),
-      },
-    ]);
-
-    this.tray.setContextMenu(menu);
-  }
-
-  private writePortFile(): void {
-    if (!this.serverPort) return;
-    try {
-      fs.writeFileSync(
-        path.join(getAppDir(), PORT_FILE),
-        String(this.serverPort),
-        'utf-8'
-      );
-    } catch (err) {
-      console.error('[server] Failed to write port file:', err);
-    }
-  }
-
-  private readPortFromFile(): string | null {
-    try {
-      const port = fs.readFileSync(path.join(getAppDir(), PORT_FILE), 'utf-8').trim();
-      const portNum = parseInt(port, 10);
-      if (isNaN(portNum)) return null;
-      return `http://localhost:${portNum}`;
-    } catch {
-      return null;
-    }
+      { label: '查看日志', click: () => { try { appEvents.emit('log:open'); } catch {} } },
+      { label: '设置...', click: () => { try { appEvents.emit('config:open'); } catch {} } },
+      { type: 'separator' },
+      { label: '退出', click: () => app.quit() },
+    ]));
   }
 }
