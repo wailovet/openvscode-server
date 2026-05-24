@@ -75,7 +75,10 @@
     "perf": "node scripts/code-perf.js",
     "update-build-ts-version": "npm install -D typescript@next && npm install -D @typescript/native-preview && (cd build && npm run typecheck)",
     "server:init": "npm run compile && npm run download-builtin-extensions",
-    "server:smoketest": "npm run smoketest -- --web --verbose --headless --electronArgs=\"--disable-dev-shm-usage --use-gl=swiftshader\""
+    "server:smoketest": "npm run smoketest -- --web --verbose --headless --electronArgs=\"--disable-dev-shm-usage --use-gl=swiftshader\"",
+    "desktop:compile": "node electron-app/scripts/code-build.js",
+    "desktop:package": "node electron-app/scripts/code-build.js --package",
+    "desktop:server": "node electron-app/electron-pkg/dist/electron.exe electron-app --server"
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.23",
@@ -125,6 +128,7 @@
     "vscode-oniguruma": "1.7.0",
     "vscode-regexpp": "^3.1.0",
     "vscode-textmate": "^9.3.2",
+    "vsda": "^1.0.0",
     "yauzl": "^3.0.0",
     "yazl": "^2.4.3"
   },

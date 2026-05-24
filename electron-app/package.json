@@ -1,0 +1,53 @@
+{
+  "name": "openvscode-server-desktop",
+  "version": "1.0.0",
+  "description": "OpenVSCode Server Desktop - Local IDE server with system tray",
+  "author": "OpenVSCode Server Team",
+  "private": true,
+  "main": "out/main.js",
+  "scripts": {
+    "compile": "node scripts/code-build.js",
+    "package": "node scripts/code-build.js --package"
+  },
+  "build": {
+    "appId": "com.openvscode-server.desktop",
+    "productName": "OpenVSCode Server Desktop",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "out/**/*",
+      "resources/**/*",
+      "package.json"
+    ],
+    "electronDist": "electron-pkg/dist",
+    "electronVersion": "39.8.10",
+    "extraResources": [
+      {
+        "from": "../out",
+        "to": "server/out",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ]
+    },
+    "portable": {
+      "artifactName": "OpenVSCode-Server-Desktop-${version}-portable.${ext}"
+    },
+    "asar": true,
+    "asarUnpack": [],
+    "compression": "maximum"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "electron": "^39.6.0",
+    "electron-builder": "^26.8.1",
+    "pngjs": "^7.0.0",
+    "typescript": "^5.0.0"
+  }
+}

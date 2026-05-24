@@ -87,7 +87,7 @@ async function extractSourcesWithoutCSS() {
 		const dstFilename = path.join(DST_DIR, file);
 
 		let contents = fs.readFileSync(srcFilename).toString();
-		contents = contents.replace(/import '[^']+\.css';/g, '');
+		contents = contents.replace(//g, '');
 
 		fs.mkdirSync(path.dirname(dstFilename), { recursive: true });
 		fs.writeFileSync(dstFilename, contents);

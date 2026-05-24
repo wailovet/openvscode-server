@@ -19,6 +19,12 @@ vscode.lsif
 vscode.db
 /.profile-oss
 /cli/target
+electron-app/out/
+electron-app/node_modules/
+electron-app/dist/
+electron-app/electron-pkg/
+electron-app/*.tsbuildinfo
+*.exe
 /cli/openssl
 product.overrides.json
 *.snap.actual
@@ -26,3 +32,7 @@ product.overrides.json
 .vscode-test
 vscode-telemetry-docs/
 test-output.json
+package-lock.json
+.vscode
+test_err.txt
+test_out.txt
