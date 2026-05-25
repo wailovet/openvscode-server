@@ -5,11 +5,22 @@ import * as os from 'os';
 export interface AppConfig {
   port: number;
   bunPath: string;
+  userDataDir: string;
+  extensionsPath: string;
+}
+
+function getDefaultUserDataDir(): string {
+  if (process.platform === 'win32') {
+    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'openvscode');
+  }
+  return path.join(os.homedir(), '.config', 'openvscode');
 }
 
 const DEFAULT_CONFIG: AppConfig = {
   port: 55280,
   bunPath: '',
+  userDataDir: getDefaultUserDataDir(),
+  extensionsPath: '',
 };
 
 function getConfigDir(): string {

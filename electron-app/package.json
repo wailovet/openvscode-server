@@ -11,7 +11,7 @@
   },
   "build": {
     "appId": "com.openvscode-server.desktop",
-    "productName": "OpenVSCode Server Desktop",
+    "productName": "open-vscode",
     "directories": {
       "output": "dist"
     },
@@ -26,13 +26,18 @@
       {
         "from": "../out",
         "to": "server/out",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../out/product.json",
+        "to": "server/product.json"
       },
       {
         "from": "..",
         "to": "server",
         "filter": [
-          "product.json",
           "package.json",
           "product.sub.json",
           "package.sub.json",
@@ -43,13 +48,27 @@
         "from": "../node_modules/@vscode/ripgrep",
         "to": "server/node_modules/@vscode/ripgrep",
         "filter": ["**/*"]
+      },
+      {
+        "from": "../node_modules/@vscode/vscode-languagedetection",
+        "to": "server/node_modules/@vscode/vscode-languagedetection",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "../node_modules/vscode-regexp-languagedetection",
+        "to": "server/node_modules/vscode-regexp-languagedetection",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "../out/bundled-extensions",
+        "to": "server/extensions",
+        "filter": ["**/*"]
       }
     ],
     "win": {
       "target": [
         "dir"
-      ],
-      "signAndEditExecutable": false
+      ]
     },
     "asar": true,
     "asarUnpack": [],
@@ -63,6 +82,7 @@
     "typescript": "^5.0.0"
   },
   "dependencies": {
-    "electron-job-addon": "^1.0.14"
+    "electron-job-addon": "^1.0.14",
+    "sharp": "^0.34.5"
   }
 }

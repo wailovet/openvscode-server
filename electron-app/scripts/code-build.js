@@ -66,7 +66,89 @@ async function main() {
     execSync(process.execPath + ' "' + typesScript + '"', { stdio: 'inherit' });
   }
 
-  // 4. Fix native stubs
+  // 4. Bundle custom extensions into package
+  const customExtDir = path.join(APP_DIR, 'extensions');
+  const pkgExtDir = path.join(ROOT_DIR, 'out', 'bundled-extensions');
+  if (fs.existsSync(customExtDir)) {
+    const entries = fs.readdirSync(customExtDir).filter(function(f) { return f !== '.gitkeep' && f !== '.gitignore'; });
+    if (entries.length > 0) {
+      fs.mkdirSync(pkgExtDir, { recursive: true });
+      for (const entry of entries) {
+        const src = path.join(customExtDir, entry);
+        const dst = path.join(pkgExtDir, entry);
+        if (!fs.existsSync(dst)) {
+          if (fs.statSync(src).isDirectory()) {
+            require('child_process').execSync('xcopy "' + src + '" "' + dst + '" /E /I /Y >nul 2>nul', { shell: true });
+          } else {
+            fs.copyFileSync(src, dst);
+          }
+          console.log('[build] Bundled extension:', entry);
+        }
+      }
+      // Also copy to ROOT extensions for dev mode
+      if (fs.existsSync(path.join(ROOT_DIR, 'extensions'))) {
+        for (const entry of entries) {
+          const dst = path.join(ROOT_DIR, 'extensions', entry);
+          if (!fs.existsSync(dst)) {
+            const src = path.join(customExtDir, entry);
+            if (fs.statSync(src).isDirectory()) {
+              require('child_process').execSync('xcopy "' + src + '" "' + dst + '" /E /I /Y >nul 2>nul', { shell: true });
+            } else {
+              fs.copyFileSync(src, dst);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 5. Copy compiled VS Code built-in extensions to out/extensions/
+  var builtExtSrc = path.join(ROOT_DIR, '.build', 'web', 'extensions');
+  var builtExtDst = path.join(ROOT_DIR, 'out', 'extensions');
+  if (fs.existsSync(builtExtSrc) && !fs.existsSync(builtExtDst)) {
+    console.log('[build] Copying built-in extensions from .build/web/extensions/...');
+    fs.mkdirSync(builtExtDst, { recursive: true });
+    require('child_process').execSync('xcopy "' + builtExtSrc + '" "' + builtExtDst + '" /E /I /Y >nul 2>nul', { shell: true });
+    console.log('[build] Copied built-in extensions to out/extensions/');
+  }
+
+  // 6. Configure product.json and product.overrides.json (keep gallery fields, only disable serviceUrl)
+  var productJsonPath = path.join(ROOT_DIR, 'product.json');
+  var outProductJson = path.join(ROOT_DIR, 'out', 'product.json');
+  if (fs.existsSync(productJsonPath)) {
+    var pj = JSON.parse(fs.readFileSync(productJsonPath, 'utf-8'));
+    if (pj.extensionsGallery) {
+      pj.extensionsGallery.serviceUrl = '';
+      pj.extensionsGallery.controlUrl = '';
+      pj.extensionsGallery.recommendationsUrl = '';
+      pj.extensionsGallery.nlsBaseUrl = '';
+      pj.extensionsGallery.publisherUrl = '';
+    } else {
+      pj.extensionsGallery = { serviceUrl: '' };
+    }
+    fs.writeFileSync(outProductJson, JSON.stringify(pj, null, '\t'), 'utf-8');
+    console.log('[build] Configured out/product.json (gallery disabled, fields preserved)');
+  }
+  // Create product.overrides.json for server-side (loaded at runtime when VSCODE_DEV=1)
+  var overridesPath = path.join(ROOT_DIR, 'product.overrides.json');
+  var overrides = {};
+  if (fs.existsSync(overridesPath)) {
+    try { overrides = JSON.parse(fs.readFileSync(overridesPath, 'utf-8')); } catch (e) {}
+  }
+  overrides.extensionsGallery = {
+    serviceUrl: '',
+    itemUrl: 'https://open-vsx.org/vscode/item',
+    resourceUrlTemplate: 'https://open-vsx.org/vscode/unpkg/{publisher}/{name}/{version}/{path}',
+    extensionUrlTemplate: 'https://open-vsx.org/vscode/gallery/{publisher}/{name}/latest',
+    controlUrl: '',
+    recommendationsUrl: '',
+    nlsBaseUrl: '',
+    publisherUrl: ''
+  };
+  fs.writeFileSync(overridesPath, JSON.stringify(overrides, null, '\t'), 'utf-8');
+  console.log('[build] Created product.overrides.json (gallery disabled, resource URLs preserved)');
+
+  // 7. Fix native stubs
   for (const script of ['fix-native-stubs.cjs', 'fix-vsda.cjs']) {
     const fp = path.join(APP_DIR, 'scripts', script);
     if (fs.existsSync(fp)) {
@@ -74,15 +156,22 @@ async function main() {
     }
   }
 
-  // 5. Compile electron-app
+  // 8. Compile electron-app
   console.log('[build] Compiling TypeScript...');
   const tsc = path.join(APP_DIR, 'node_modules', '.bin', 'tsc');
   await run(fs.existsSync(tsc) ? tsc : 'npx.cmd', ['-p', 'tsconfig.json'], { cwd: APP_DIR });
   console.log('[build] Compilation done -> electron-app/out/');
 
-  // 6. Package (always)
+  // 9. Generate app icon
+  const iconScript = path.join(APP_DIR, 'scripts', 'gen-icon.cjs');
+  if (fs.existsSync(iconScript)) {
+    execSync(process.execPath + ' "' + iconScript + '"', { stdio: 'inherit' });
+  }
+
+  // 10. Package (always)
   console.log('[build] Packaging with electron-builder...');
-  await run('npx.cmd', ['electron-builder'], { cwd: APP_DIR });
+  const env = { ...process.env, ELECTRON_MIRROR: 'https://npmmirror.com/mirrors/electron/', ELECTRON_BUILDER_BINARIES_MIRROR: 'https://npmmirror.com/mirrors/electron-builder-binaries/', NODE_TLS_REJECT_UNAUTHORIZED: '0' };
+  await run('npx.cmd', ['electron-builder'], { cwd: APP_DIR, env });
   console.log('[build] Package created in electron-app/dist/');
 }
 

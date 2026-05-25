@@ -36,3 +36,4 @@ package-lock.json
 .vscode
 test_err.txt
 test_out.txt
+electron-app/extensions

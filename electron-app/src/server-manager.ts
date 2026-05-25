@@ -111,6 +111,8 @@ export class ServerManager extends EventEmitter {
     }
 
     log('server', `Starting on port ${port} using ${bunPath}`);
+    log('server', `serverDir: ${getServerDir()}`);
+    log('server', `builtin-extensions path: ${path.join(getServerDir(), '..', 'extensions')}`);
 
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -121,7 +123,43 @@ export class ServerManager extends EventEmitter {
 
     return new Promise((resolve, reject) => {
       ensureJob();
-      const serverArgs = [serverEntry, '--without-connection-token'];
+      const bundledExtDir = path.join(getServerDir(), 'extensions');
+      let userExtDir = bundledExtDir;
+      if (config.extensionsPath && fs.existsSync(config.extensionsPath)) {
+        userExtDir = config.extensionsPath;
+        log('server', `using user extensions dir: ${userExtDir}`);
+        // Merge bundled extensions into user extensions dir (first-run only)
+        if (fs.existsSync(bundledExtDir)) {
+          var entries = fs.readdirSync(bundledExtDir).filter(function(f) { return f !== '.gitkeep'; });
+          for (var i = 0; i < entries.length; i++) {
+            var entry = entries[i];
+            var dst = path.join(userExtDir, entry);
+            if (!fs.existsSync(dst)) {
+              var src = path.join(bundledExtDir, entry);
+              try {
+                if (fs.statSync(src).isDirectory()) {
+                  require('child_process').execSync('xcopy "' + src + '" "' + dst + '" /E /I /Y >nul 2>nul', { shell: true });
+                } else {
+                  fs.copyFileSync(src, dst);
+                }
+                log('server', '  merged bundled extension: ' + entry);
+              } catch (e) {
+                log('server', '  failed to merge: ' + entry + ' - ' + (e as any).message);
+              }
+            }
+          }
+        }
+      }
+      log('server', `--extensions-dir = ${userExtDir}`);
+      log('server', `exists = ${fs.existsSync(userExtDir)}`);
+      if (fs.existsSync(userExtDir)) {
+        const entries = fs.readdirSync(userExtDir).filter(function(f) { return f !== '.gitkeep'; });
+        log('server', `extensions count = ${entries.length}`);
+      }
+      const serverArgs = [
+        serverEntry, '--without-connection-token', '--user-data-dir', config.userDataDir,
+        '--extensions-dir', userExtDir,
+      ];
       const proc = spawn(bunPath, serverArgs, {
         env,
         cwd: this.serverDir,
@@ -230,9 +268,13 @@ export class ServerManager extends EventEmitter {
   }
 
   createTray(): void {
-    const iconPath = path.join(getAppDir(), 'resources', 'icon.png');
-    const trayIcon = fs.existsSync(iconPath)
-      ? nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
+    // icon.png is inside app.asar - resolve via __dirname
+    const iconPath = path.resolve(__dirname, '..', 'resources', 'icon.png');
+    const fallbackPath = path.join(getAppDir(), 'resources', 'icon.png');
+    const usePath = fs.existsSync(iconPath) ? iconPath :
+                    fs.existsSync(fallbackPath) ? fallbackPath : null;
+    const trayIcon = usePath
+      ? nativeImage.createFromPath(usePath).resize({ width: 16, height: 16 })
       : nativeImage.createEmpty();
     this.tray = new Tray(trayIcon);
     this.tray.setToolTip('OpenVSCode Server');
